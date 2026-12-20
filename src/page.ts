@@ -62,12 +62,26 @@ export function setLeaveGuard(g: LeaveGuard | null): void {
   guard = g;
 }
 
+const addressOf = () => window.location.pathname + window.location.search + window.location.hash;
+let lastAddress = '';
+
+// setPageHash updates the current page's hash in place without adding a
+// history entry, so a held Back restores this tab rather than dropping it.
+export function setPageHash(hash: string): void {
+  const h = hash ? (hash.startsWith('#') ? hash : `#${hash}`) : '';
+  if (window.location.hash !== h) {
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${h}`);
+  }
+  lastAddress = addressOf();
+}
+
 // usePage is the page on screen and a way to go to another, which adds an
 // entry to the browser's history. A move the leave guard holds does not
 // happen until the guard makes it; Back is undone until then.
 export function usePage(): [Page, (to: Page, hash?: string) => void] {
   const [page, setPage] = useState<Page>(() => {
     movedMachines();
+    lastAddress = addressOf();
     return pageOf(window.location.pathname);
   });
   const shown = useRef(page);
@@ -76,28 +90,38 @@ export function usePage(): [Page, (to: Page, hash?: string) => void] {
     // Set while a held Back is let go: the browser goes back once more, to
     // where Back went, and that move needs no asking.
     let leaving = false;
+    const onHash = () => {
+      lastAddress = addressOf();
+    };
     const onPop = () => {
       movedMachines();
       const to = pageOf(window.location.pathname);
       if (leaving) {
         leaving = false;
+        lastAddress = addressOf();
         setPage(to);
         return;
       }
       if (to !== shown.current && guard) {
         // The page stays: its address goes back on, as one entry after the
         // one Back went to. Leaving goes back over it, adding none.
-        window.history.pushState(null, '', PAGE_PATHS[shown.current]);
+        const stay = pageOf(lastAddress.split(/[?#]/)[0]) === shown.current ? lastAddress : PAGE_PATHS[shown.current];
+        window.history.pushState(null, '', stay);
         guard(() => {
           leaving = true;
           window.history.back();
         });
         return;
       }
+      lastAddress = addressOf();
       setPage(to);
     };
+    window.addEventListener('hashchange', onHash);
     window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('popstate', onPop);
+    };
   }, []);
   // hash, such as '#keys', opens a Settings tab; a page already on
   // screen hears it as a hashchange.
@@ -117,6 +141,7 @@ export function usePage(): [Page, (to: Page, hash?: string) => void] {
         window.history.pushState(null, '', url);
         if (to === shown.current) window.dispatchEvent(new HashChangeEvent('hashchange'));
       }
+      lastAddress = addressOf();
       setPage(to);
     };
     if (to !== shown.current && guard) guard(move);

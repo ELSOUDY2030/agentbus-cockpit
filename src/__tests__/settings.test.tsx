@@ -641,6 +641,53 @@ describe('the Settings page', () => {
     expect(later.defaultPrevented).toBe(false);
   });
 
+  it('a held Back keeps the open Settings tab and its hash', async () => {
+    const { api } = fakeApi();
+    const { usePage } = await import('../page');
+    window.history.replaceState(null, '', '/settings');
+    const Pages: React.FC = () => {
+      const [page, go] = usePage();
+      return page === 'settings' ? <SettingsPage api={api} onBack={() => go('cockpit')} /> : <div id="cockpit-shown" />;
+    };
+    const { container } = await render(<Pages />);
+    await flush();
+    await pick(container, '[data-part="sandbox"]');
+    expect(window.location.pathname + window.location.hash).toBe('/settings#sandbox');
+    await setValue(container.querySelector('textarea[name="forbid"]'), 'git push\nrm');
+
+    const ask = () => document.querySelector('[role="alertdialog"]');
+    // Simulate the browser's Back moving to /.
+    window.history.pushState(null, '', '/');
+    await act(async () => {
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(window.location.pathname + window.location.hash).toBe('/settings#sandbox');
+    expect(container.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('sandbox');
+    expect(container.querySelector('.pg-main .colhead')!.textContent).toContain('Sandbox');
+    expect(ask()).not.toBeNull();
+
+    // Choosing Cancel leaves the user on Sandbox with their unsaved text.
+    await click([...ask()!.querySelectorAll('button')].find((x) => x.textContent === 'Cancel')!);
+    expect(ask()).toBeNull();
+    expect(window.location.pathname + window.location.hash).toBe('/settings#sandbox');
+    expect(container.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('sandbox');
+    expect((container.querySelector('textarea[name="forbid"]') as HTMLTextAreaElement).value).toBe('git push\nrm');
+
+    // Switching tabs while dirty is tracked too.
+    await pick(container, '[data-part="limits"]');
+    expect(window.location.pathname + window.location.hash).toBe('/settings#limits');
+    window.history.pushState(null, '', '/');
+    await act(async () => {
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(window.location.pathname + window.location.hash).toBe('/settings#limits');
+    expect(container.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('limits');
+
+    await click([...ask()!.querySelectorAll('button')].find((x) => x.textContent === 'Leave without saving')!);
+    await until(() => container.querySelector('#cockpit-shown') !== null, 'the cockpit, once Back has moved');
+    expect(window.location.pathname).toBe('/');
+  });
+
   it('asked to leave while a save lands, it leaves once nothing is unsaved', async () => {
     const { api } = fakeApi();
     const { usePage } = await import('../page');
